@@ -10,7 +10,7 @@ import { defineConfig, type Plugin } from 'vite'
  * isn't watched, so saving one doesn't reload the page mid-song.
  */
 function beatmapSaver(): Plugin {
-  const dir = resolve(__dirname, 'beatmaps')
+  const dir = resolve(import.meta.dirname, 'beatmaps')
   return {
     name: 'beatmap-saver',
     apply: 'serve',
