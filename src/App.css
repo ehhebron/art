@@ -1,0 +1,166 @@
+.app {
+  height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+}
+
+.screen,
+.measure,
+.hint {
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1;
+  margin: 0;
+}
+
+.screen {
+  position: absolute;
+  inset: 0;
+  white-space: pre;
+  overflow: hidden;
+  will-change: transform; /* zooms in on the big drop */
+}
+
+/*
+ * Palette for multi-colour modes (see garden.ts). Each .cN sets the cell's
+ * base colour; .t1–.t3 shade it for 3D lighting (t1 shadow, t2 highlight,
+ * t3 deep shadow).
+ */
+.screen {
+  span { color: var(--col); }
+  span.t1 { color: color-mix(in oklab, var(--col) 62%, black); }
+  span.t2 { color: color-mix(in oklab, var(--col) 70%, white); }
+  span.t3 { color: color-mix(in oklab, var(--col) 38%, black); }
+
+  .c1 { --col: hsl(125 45% 42%); } /* stem */
+  .c2 { --col: hsl(100 60% 50%); } /* leaf */
+  .c3 { --col: var(--petal); }
+  .c4 { --col: var(--petal-inner); }
+  .c5 { --col: hsl(45 95% 58%); } /* flower centre */
+  .c6 { --col: hsl(52 100% 82%); } /* pollen */
+  .c7 { --col: hsl(95 35% 32%); } /* grass */
+  .c8 { --col: #3d4250; } /* stars */
+
+  /* Memory garden: petal / inner colour pairs for past songs, set from App.tsx */
+  .c9 { --col: var(--c9); }
+  .c10 { --col: var(--c10); }
+  .c11 { --col: var(--c11); }
+  .c12 { --col: var(--c12); }
+  .c13 { --col: var(--c13); }
+  .c14 { --col: var(--c14); }
+  .c15 { --col: var(--c15); }
+  .c16 { --col: var(--c16); }
+  .c17 { --col: var(--c17); }
+  .c18 { --col: var(--c18); }
+  .c19 { --col: var(--c19); }
+  .c20 { --col: var(--c20); }
+  .c21 { --col: var(--c21); }
+  .c22 { --col: var(--c22); }
+  .c23 { --col: var(--c23); }
+  .c24 { --col: var(--c24); }
+
+  /* Bouquet companions (petal / inner pairs) and ribbon, set from App.tsx */
+  .c25 { --col: var(--c25); }
+  .c26 { --col: var(--c26); }
+  .c27 { --col: var(--c27); }
+  .c28 { --col: var(--c28); }
+  .c29 { --col: var(--c29); }
+  .c30 { --col: var(--c30); }
+  .c31 { --col: var(--c31); }
+  .c32 { --col: var(--c32); }
+  .c33 { --col: var(--c33); }
+  .c34 { --col: var(--c34); }
+  .c35 { --col: var(--c35); }
+  .c36 { --col: var(--c36); }
+  .c37 { --col: var(--c37); }
+
+  /* Lyric imagery (see sky.ts, garden.ts) */
+  .c38 { --col: hsl(45 100% 62%); } /* sun */
+  .c39 { --col: hsl(205 45% 58%); } /* rain */
+  .c40 { --col: hsl(220 15% 78%); } /* birds */
+  .c41 { --col: hsl(345 90% 70%); } /* hearts */
+  .c42 { --col: hsl(50 40% 88%); } /* moon */
+  .c43 { --col: hsl(22 100% 58%); } /* embers */
+  .c44 { --col: #6b7180; } /* lyric line */
+  .c45 { --col: hsl(30 35% 48%); } /* roots */
+  .c46 { --col: hsl(25 20% 22%); } /* soil */
+  .c47 { --col: hsl(225 16% 42%); } /* clouds */
+  .c48 { --col: #5d6475; } /* nearer stars */
+  .c49 { --col: #a9b0c2; } /* nearest stars */
+
+  /* Violin vines (see vines.ts) */
+  .c50 { --col: hsl(150 28% 52%); } /* vine */
+  .c51 { --col: hsl(275 60% 80%); } /* blossom */
+  .c52 { --col: hsl(40 90% 70%); } /* blossom centre */
+}
+
+.screen3d {
+  position: absolute;
+  inset: 0 auto auto 0;
+}
+
+.measure {
+  position: absolute;
+  visibility: hidden;
+  white-space: pre;
+}
+
+.hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  color: var(--text-h);
+  pointer-events: none;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.track {
+  flex: 1;
+  min-width: 120px;
+  color: var(--text-h);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar audio {
+  height: 32px;
+  max-width: 280px;
+}
+
+.btn {
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-h);
+    border-color: var(--text);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}

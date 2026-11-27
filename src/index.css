@@ -1,0 +1,19 @@
+:root {
+  --text: #8a8f98;
+  --text-h: #e8eaed;
+  --bg: #0b0c10;
+  --panel: #111318;
+  --border: #262a33;
+  --accent: #5ee7df;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  color-scheme: dark;
+  font: 14px/1.4 system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+}
