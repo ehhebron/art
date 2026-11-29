@@ -129,7 +129,10 @@ function linesFrom(r: LrcResult): LyricLine[] | null {
   return r.syncedLyrics ? parseLrc(r.syncedLyrics) : null
 }
 
-/** Synced lyrics for a track, or null if LRCLIB doesn't have them (or it's instrumental). */
+/**
+ * Synced lyrics for a track, or null if LRCLIB doesn't have them (or it's instrumental).
+ * Throws if LRCLIB couldn't be reached, so callers can tell "none" from "failed".
+ */
 export async function fetchLyrics(
   title: string,
   artist: string,
@@ -143,26 +146,22 @@ export async function fetchLyrics(
     album_name: album,
     duration: String(Math.round(durationSec)),
   })
-  try {
-    const res = await fetch(`${API}/get?${exact}`)
-    if (res.ok) {
-      const d: LrcResult = await res.json()
-      const lines = linesFrom(d)
-      if (lines) return lines
-      if (d.instrumental) return null
-    }
-    const search = new URLSearchParams({ track_name: title, artist_name: artist })
-    const res2 = await fetch(`${API}/search?${search}`)
-    if (!res2.ok) return null
-    const results: LrcResult[] = await res2.json()
-    // Prefer a synced version whose length is close to this recording's.
-    const best = results
-      .filter((r) => r.syncedLyrics)
-      .sort((a, b) => Math.abs(a.duration - durationSec) - Math.abs(b.duration - durationSec))[0]
-    return best ? linesFrom(best) : null
-  } catch {
-    return null
-  }
+  const res = await fetch(`${API}/get?${exact}`)
+  if (res.ok) {
+    const d: LrcResult = await res.json()
+    const lines = linesFrom(d)
+    if (lines) return lines
+    if (d.instrumental) return null
+  } else if (res.status !== 404) throw new Error(`LRCLIB responded ${res.status}`)
+  const search = new URLSearchParams({ track_name: title, artist_name: artist })
+  const res2 = await fetch(`${API}/search?${search}`)
+  if (!res2.ok) throw new Error(`LRCLIB responded ${res2.status}`)
+  const results: LrcResult[] = await res2.json()
+  // Prefer a synced version whose length is close to this recording's.
+  const best = results
+    .filter((r) => r.syncedLyrics)
+    .sort((a, b) => Math.abs(a.duration - durationSec) - Math.abs(b.duration - durationSec))[0]
+  return best ? linesFrom(best) : null
 }
 
 /** Index of the line being sung at time t (seconds), or -1 before the first. */

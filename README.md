@@ -28,16 +28,16 @@ the whole song is measured first (cue times are logged to the console). Quiet se
 half-close the flowers.
 
 Partway through the song the bouquet lifts off: the ground sinks away below while the
-bouquet floats upward with its roots dangling, and words that fall from it drop away
+bouquet floats upward, and words that fall from it drop away
 beneath you. The ground rises back to meet the next song. Flowers are shaded as 3D forms
 lit from the sun's side (upper right), and cast a shadow on the grass while grounded.
 
 The sky streams slowly downward, stars in three depth layers and drifting clouds, as if
 the camera is rising: faster when the song is loud, rushing (with streaking stars) on the
-big drop. Around it: butterflies and bees visit the open flowers and scatter on big hits; roots grow
-down through the soil and branch with the bass; the sky's colour moves from dawn through
-golden hour to dusk over the song (when the app knows the song's length, i.e. a file or
-Spotify); and on the song's biggest drop the scene zooms in and every flower flares.
+big drop. Around it: butterflies and bees visit the open flowers and scatter on big hits;
+the sky's colour moves from dawn through golden hour to dusk over the song (when the app
+knows the song's length, i.e. a file or Spotify); and on the song's biggest drop the scene
+zooms in and every flower flares.
 
 With tab audio, a short silence between songs (as when Spotify moves to the next track)
 ends that song's bouquet and starts the next from a seed.
@@ -135,7 +135,7 @@ can see it turn.
 - `src/imagery.ts` – lyric words → scene effects
 - `src/sky.ts` – sun, moon, birds, rain, the lyric line, sky colour over the song
 - `src/visitors.ts` – butterflies and bees
-- `src/roots.ts` – roots that branch with the bass
+- `src/playback.ts` – Spotify playback position between polls, and when to poll next
 - `src/fingerprint.ts` – measures a song (whole file up front, or live audio over ~12 s)
 - `src/analyze.ts` – audio features (bass/mid/treble, beats)
 - `src/ascii.ts` – shared types and helpers

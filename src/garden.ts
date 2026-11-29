@@ -16,7 +16,6 @@ import {
 import type { Choreo } from './choreo'
 import { beatAt, type Plant, type Pose, type Routine } from './dance'
 import type { Imagery } from './imagery'
-import { makeRoots, ROOT, SOIL } from './roots'
 import { drawBirds, drawClouds, drawLyric, drawMoon, drawRain, drawSun } from './sky'
 import { makeVisitors } from './visitors'
 import { BLOSSOM, drawVines } from './vines'
@@ -36,9 +35,8 @@ import { BOUQUET_SIZE, companionLook, DEFAULT_SPECIES, RADIAL, type Companion, t
  * - Live audio can't be seen ahead, so the next flower always waits as a bud
  *   and opens on the hit the moment a lift is heard.
  *
- * Butterflies and bees visit open flowers (visitors.ts), roots grow below
- * the soil and branch with the bass (roots.ts), and on the song's biggest
- * drop every flower flares (App zooms the scene with it).
+ * Butterflies and bees visit open flowers (visitors.ts), and on the song's
+ * biggest drop every flower flares (App zooms the scene with it).
  *
  * Quiet sections half-close the flowers; loud ones open them wide. Moment to
  * moment everything sways with the mids, petals stretch with the spectrum, and
@@ -60,6 +58,9 @@ const DIM = 8
 /** Nearer stars, brighter (App.css). */
 const STAR_MID = 48
 const STAR_NEAR = 49
+/** Dark flower centres (black-eyed Susans, poppies) and the soil (App.css). */
+const DARK_CENTER = 45
+const SOIL = 46
 
 /** How many past songs the memory garden keeps. Each gets two palette slots from .c9 up. */
 export const MEMORY_SLOTS = 8
@@ -92,12 +93,11 @@ const ASSUMED_SONG_SECONDS = 210
 type FallingWord = { text: string; x: number; y: number; vx: number; col: number; landed: boolean }
 /**
  * Rows of the screen: grass on `groundY`, the soil surface (with memory labels)
- * on `soilY`, and `underground` rows of soil below for the roots.
+ * on `soilY`, and a thin strip of soil below it.
  */
 export function layoutRows(rows: number) {
-  const underground = Math.max(3, Math.round(rows * 0.16))
-  const soilY = rows - 1 - underground
-  return { groundY: soilY - 1, soilY, underground }
+  const soilY = rows - 3
+  return { groundY: soilY - 1, soilY }
 }
 /** Live: a lift this much louder than what came before is a big drop (flare + zoom). */
 const DROP_RATIO = 1.6
@@ -282,7 +282,7 @@ function drawPlant(put: Put, o: PlantOpts) {
       const c = o.look.companion
       if (RADIAL.has(c.type)) {
         // Black-eyed Susans and poppies have dark centres.
-        if (c.type === 'susan' || c.type === 'poppy') head.centerCol = ROOT
+        if (c.type === 'susan' || c.type === 'poppy') head.centerCol = DARK_CENTER
         drawDaisy(head, companionLook(c))
       } else if (c.type === 'lavender') drawSpike(head, 'o')
       else if (c.type === 'lupine') drawSpike(head, '^')
@@ -334,7 +334,6 @@ export function makeGarden() {
   /** open flower heads from the last frame, for dropping words from */
   let lastHeads: { hx: number; hy: number; L: number; col: number }[] = []
   let lastAspect = 0.6
-  const roots = makeRoots()
   const visitors = makeVisitors()
   // The big drop: flare decays from 1; zoom and glow in App follow it.
   let flare = 0
@@ -498,7 +497,7 @@ export function makeGarden() {
 
     bandLevels(f, bands)
 
-    const { groundY, soilY, underground } = layoutRows(rows)
+    const { groundY, soilY } = layoutRows(rows)
     /** where the ground is on screen now (below the bottom once we've risen) */
     const horizonY = Math.min(rows + 2, groundY + camI)
     /** the bouquet's base, bobbing gently once it's airborne */
@@ -586,11 +585,6 @@ export function makeGarden() {
         }
       }
     }
-
-    // --- Roots: grow down from the bouquet's base and branch with the bass.
-    roots.resize(cols, underground)
-    roots.update(f, dt, grows[0] > 0.05, cols / 2)
-    roots.draw(put, baseY + 2) // they hang below the bouquet, even once it's airborne
 
     // Words that have landed lie in the grass, behind the flowers.
     for (const w of words) {
@@ -953,7 +947,6 @@ export function makeGarden() {
       particles.length = 0
       words.length = 0
       pile.fill(0)
-      roots.reset()
       visitors.clear()
       soundTime = 0 // the ground eases back up to meet the next song
       flare = 0

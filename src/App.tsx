@@ -14,10 +14,10 @@ import {
   login,
   logout,
   nowPlaying,
-  positionMs,
   spotifyConfigured,
   type NowPlaying,
 } from './spotify'
+import { positionMs, startPlaybackPoller } from './playback'
 import {
   buildMap,
   describeMap,
@@ -46,14 +46,18 @@ const LIVE_LABELS = ['Microphone', 'Tab audio']
 /** Live audio has no file to measure up front: its species settles over this many seconds. */
 const LIVE_SETTLE_SECONDS = 12
 
+/** Live audio quieter than this counts as silence. */
+const SILENT_ENERGY = 0.02
 /** Captured tab audio: this much silence after a song means the player moved on to the next one. */
 const TRACK_GAP = 1.2
 /** …as long as the song had at least this much sound, so quiet breaks inside a song don't count. */
 const MIN_TRACK = 30
-/** How often to ask Spotify what's playing. */
-const SPOTIFY_POLL_MS = 2500
+/** Captured tab audio going quiet this long while Spotify is connected: ask whether the song changed. */
+const QUIET_CHECK_SECONDS = 0.25
 /** Hide the lyric line this long after it started (instrumental stretches). */
 const LYRIC_SHOW_SECONDS = 8
+/** Lyrics failed to load: try once more after this long (most failures are a passing blip). */
+const LYRIC_RETRY_MS = 3000
 
 /** Nudging the beat map's sync with [ and ] moves it this much. */
 const NUDGE_MS = 15
@@ -109,7 +113,11 @@ function App() {
   const [imagery] = useState(makeImagery)
   const [spotifyOn, setSpotifyOn] = useState(() => spotifyConfigured() && isLoggedIn())
   const [now, setNow] = useState<NowPlaying | null>(null)
-  const [lyricStatus, setLyricStatus] = useState<'loading' | 'chorus' | 'found' | 'none' | null>(null)
+  const [lyricStatus, setLyricStatus] = useState<'loading' | 'chorus' | 'found' | 'none' | 'error' | null>(null)
+  /** the last Spotify check failed (cleared by the next one that succeeds) */
+  const [spotifyError, setSpotifyError] = useState(false)
+  /** how far a beat-map recording has got, shown but not announced (it changes every second) */
+  const [recProgress, setRecProgress] = useState<string | null>(null)
   const [showLyrics, setShowLyrics] = useState(true)
   /** what the dance / beat map is doing, and a short-lived note (marks, sync nudges) */
   const [danceStatus, setDanceStatus] = useState<string | null>(null)
@@ -121,6 +129,7 @@ function App() {
   const preRef = useRef<HTMLPreElement>(null)
   const measureRef = useRef<HTMLSpanElement>(null)
   const audioElRef = useRef<HTMLAudioElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const audioRef = useRef<Audio | null>(null)
   const elSrcRef = useRef<MediaElementAudioSourceNode | null>(null)
   const micRef = useRef<Mic | null>(null)
@@ -147,6 +156,8 @@ function App() {
   /** V held down since this song time (marking violin by hand), or null */
   const holdRef = useRef<number | null>(null)
   const saveTimerRef = useRef(0)
+  /** ask Spotify what's playing now, rather than at the next scheduled check */
+  const pollSoonRef = useRef<() => void>(() => {})
   /** lets the animation loop, Spotify polling and keys call the component's latest functions */
   const actionsRef = useRef<{
     finish: () => void
@@ -172,49 +183,68 @@ function App() {
   useEffect(() => {
     if (!spotifyOn) return
     let stopped = false
-    const poll = async () => {
+
+    const loadLyrics = async (np: NowPlaying, filePlaying: boolean) => {
+      const entry: Lyrics = { id: np.id, lines: null, choreo: null }
+      lyricsRef.current = entry
+      setLyricStatus('loading')
+      const fetchThis = () => fetchLyrics(np.title, np.mainArtist, np.album, np.durationMs / 1000)
+      let lines: LyricLine[] | null
       try {
-        const np = await nowPlaying()
-        if (stopped) return
-        const prev = nowRef.current
-        nowRef.current = np
-        setNow(np)
-        if (np && np.id !== lyricsRef.current?.id) {
-          // A new song (and no file playing): the previous song's bouquet is done.
-          const live = livePrintRef.current
-          const filePlaying = !micRef.current && !!audioElRef.current?.src
-          if (prev && !filePlaying) {
-            retireSong(garden, preRef.current, prev.title)
-            if (live?.tab) livePrintRef.current = newLive(true, live.track + 1)
-          }
-          imagery.reset()
-          if (recorderRef.current && recorderRef.current.trackId !== np.id) actionsRef.current?.finish()
-          actionsRef.current?.applyMap(np, !filePlaying)
-          const entry: Lyrics = { id: np.id, lines: null, choreo: null }
-          lyricsRef.current = entry
-          setLyricStatus('loading')
-          const lines = await fetchLyrics(np.title, np.mainArtist, np.album, np.durationMs / 1000)
-          if (stopped || lyricsRef.current !== entry) return
-          entry.lines = lines
-          // Plan the blooms from the song's choruses and sections, timed to the lyrics.
-          entry.choreo = lines ? choreographLyrics(lines, np.durationMs / 1000, BOUQUET_SIZE) : null
-          setLyricStatus(entry.choreo ? 'chorus' : lines?.length ? 'found' : 'none')
-          if (entry.choreo && !(!micRef.current && audioElRef.current?.src)) {
-            garden.setChoreo(entry.choreo)
-            console.info(`[bouquet] ${np.title}: blooms from lyrics — ${describeChoreo(entry.choreo)}`)
-          }
-        }
-      } catch (e) {
-        if (stopped) return
-        if (!isLoggedIn()) setSpotifyOn(false) // logged out or login expired
-        else setError((e as Error).message)
+        lines = await fetchThis()
+      } catch {
+        await new Promise((r) => setTimeout(r, LYRIC_RETRY_MS))
+        if (stopped || lyricsRef.current !== entry) return
+        lines = await fetchThis() // a second failure is reported by the caller
+      }
+      if (stopped || lyricsRef.current !== entry) return
+      entry.lines = lines
+      // Plan the blooms from the song's choruses and sections, timed to the lyrics.
+      entry.choreo = lines ? choreographLyrics(lines, np.durationMs / 1000, BOUQUET_SIZE) : null
+      setLyricStatus(entry.choreo ? 'chorus' : lines?.length ? 'found' : 'none')
+      if (entry.choreo && !filePlaying) {
+        garden.setChoreo(entry.choreo)
+        console.info(`[bouquet] ${np.title}: blooms from lyrics — ${describeChoreo(entry.choreo)}`)
       }
     }
-    void poll()
-    const id = setInterval(poll, SPOTIFY_POLL_MS)
+
+    const onResult = (np: NowPlaying | null) => {
+      const prev = nowRef.current
+      nowRef.current = np
+      setNow(np)
+      setSpotifyError(false)
+      if (!np || np.id === lyricsRef.current?.id) return
+      // A new song (and no file playing): the previous song's bouquet is done.
+      const live = livePrintRef.current
+      const filePlaying = !micRef.current && !!audioElRef.current?.src
+      if (prev && !filePlaying) {
+        retireSong(garden, preRef.current, prev.title)
+        if (live?.tab) livePrintRef.current = newLive(true, live.track + 1)
+      }
+      imagery.reset()
+      if (recorderRef.current && recorderRef.current.trackId !== np.id) actionsRef.current?.finish()
+      actionsRef.current?.applyMap(np, !filePlaying)
+      loadLyrics(np, filePlaying).catch((e: unknown) => {
+        if (stopped || lyricsRef.current?.id !== np.id) return
+        setLyricStatus('error')
+        console.error('[lyrics]', e)
+      })
+    }
+
+    const poller = startPlaybackPoller(nowPlaying, onResult, (e) => {
+      if (!isLoggedIn()) {
+        setSpotifyOn(false) // logged out or login expired
+        return
+      }
+      // Usually a passing network blip: say so, and keep polling (the next success clears it).
+      setSpotifyError(true)
+      console.warn('[spotify]', e)
+    })
+    pollSoonRef.current = poller.pollSoon
     return () => {
       stopped = true
-      clearInterval(id)
+      poller.stop()
+      pollSoonRef.current = () => {}
     }
   }, [spotifyOn, garden, imagery])
 
@@ -252,6 +282,10 @@ function App() {
     let wordSong: string | null = null
     let skyKey = ''
     let lastProgress = -1
+    /** seconds the captured tab has been quiet, for checking whether Spotify moved on */
+    let quietFor = 0
+    /** read every frame, so changing the OS setting takes effect right away */
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const tick = (now: number) => {
       const realDt = (now - last) / 1000
       const dt = Math.min(0.1, realDt)
@@ -310,10 +344,15 @@ function App() {
           live.locked = live.print.seconds >= LIVE_SETTLE_SECONDS
         }
       }
-      // Tab audio: a gap between songs ends this song's bouquet; the next song starts from a seed.
-      // (With Spotify connected, song changes come from Spotify instead, so pausing doesn't end a song.)
-      if (live?.tab && !nowRef.current) {
-        if (frame.energy < 0.02) {
+      if (live?.tab) {
+        const silent = frame.energy < SILENT_ENERGY
+        if (nowRef.current) {
+          // Spotify decides song changes (so pausing doesn't end a song); a quiet tab is
+          // just a hint the song may have changed, so ask it now.
+          quietFor = silent ? quietFor + dt : 0
+          if (quietFor >= QUIET_CHECK_SECONDS && quietFor - dt < QUIET_CHECK_SECONDS) pollSoonRef.current()
+        } else if (silent) {
+          // A gap between songs ends this song's bouquet; the next song starts from a seed.
           live.silentFor += dt
           if (live.silentFor > TRACK_GAP && live.soundFor > MIN_TRACK) {
             retireSong(garden, preRef.current, `track ${live.track}`)
@@ -414,7 +453,7 @@ function App() {
             beat: frame.beat,
           })
           const cv = canvas3dRef.current
-          const glowPx = 2 + garden.glow * 8 + garden.flare * 10
+          const glowPx = reduceMotion.matches ? 2 : 2 + garden.glow * 8 + garden.flare * 10
           if (cv) cv.style.filter = `drop-shadow(0 0 ${glowPx.toFixed(1)}px ${c.glow})`
           const stage = stageRef.current
           if (stage && skyKey !== '3d') {
@@ -427,8 +466,11 @@ function App() {
         pre.innerHTML = canvasToHtml(flat)
         pre.style.setProperty('--petal', c.petal)
         pre.style.setProperty('--petal-inner', c.inner)
-        const flare = garden.flare
-        pre.style.textShadow = `0 0 ${4 + frame.beat * 10 + flare * 18 + garden.glow * 14}px ${c.glow}`
+        // Reduced motion: a steady glow, and no zoom on the big drop.
+        const still = reduceMotion.matches
+        const flare = still ? 0 : garden.flare
+        const glowPx = still ? 4 : 4 + frame.beat * 10 + flare * 18 + garden.glow * 14
+        pre.style.textShadow = `0 0 ${glowPx}px ${c.glow}`
 
         // The horizon line, as a fraction of the screen height. It sinks as we lift off,
         // so the sky above us darkens towards its top colour.
@@ -742,6 +784,7 @@ function App() {
     recorderRef.current = makeRecorder(np.id, np.durationMs / 1000)
     recMetaRef.current = { trackId: np.id, title: np.title, artist: np.artist, durationMs: np.durationMs }
     setRecording(true)
+    setRecProgress(null)
     setDanceStatus(`● recording beat map: let ${np.title} play through (R to stop)`)
   }
 
@@ -750,6 +793,7 @@ function App() {
     const meta = recMetaRef.current
     recorderRef.current = null
     setRecording(false)
+    setRecProgress(null)
     if (!rec || !meta) return
     const old = mapRef.current?.trackId === meta.trackId ? mapRef.current : loadMap(meta.trackId)
     const marks = [...(old?.marks ?? []), ...pendingMarks(meta.trackId)]
@@ -853,6 +897,7 @@ function App() {
     lyricsRef.current = null
     setNow(null)
     setLyricStatus(null)
+    setSpotifyError(false)
     imagery.reset()
     if (!fileSongRef.current) garden.setChoreo(null) // back to following the loudness
   }
@@ -863,20 +908,22 @@ function App() {
     chorus: ' · blooming with the lyrics',
     found: ' · blooming with the music',
     none: ' · no synced lyrics · blooming with the music',
+    error: " · couldn't load lyrics · blooming with the music",
   }[lyricStatus ?? 'found']
   const dance = danceNote ?? danceStatus
+  /** problems are announced assertively; everything else politely */
+  const alert = error ?? (spotifyOn && spotifyError ? 'Lost touch with Spotify, retrying…' : null)
   const status =
-    error ??
     ((live && now ? `${trackName} · ${now.title} — ${now.artist}${lyricNote}` : trackName) ??
       (now ? `${now.title} — ${now.artist}` : 'No song loaded')) + (dance ? ` · ${dance}` : '')
+  const progressNote = recProgress ? ` · ${recProgress}` : ''
 
   // The animation loop reaches the latest versions of these through a ref.
   useEffect(() => {
     actionsRef.current = {
       finish: finishRecording,
       start: startRecording,
-      progress: (covered, of) =>
-        setDanceStatus(`● recording beat map ${fmtTime(covered)} / ${fmtTime(of)} (R to stop)`),
+      progress: (covered, of) => setRecProgress(`${fmtTime(covered)} / ${fmtTime(of)}`),
       applyMap,
       mark,
       nudge,
@@ -908,7 +955,8 @@ function App() {
       if (e.key === '[') act?.nudge(-NUDGE_MS)
       if (e.key === ']') act?.nudge(NUDGE_MS)
       if ((e.key === 'v' || e.key === 'V') && !e.repeat) act?.holdViolin(true, e.shiftKey)
-      if (e.key === ' ' && audioElRef.current?.src && !micRef.current) {
+      // Space on a focused button presses the button; it doesn't play/pause.
+      if (e.key === ' ' && !(e.target instanceof HTMLButtonElement) && audioElRef.current?.src && !micRef.current) {
         e.preventDefault()
         const el = audioElRef.current
         if (el.paused) void el.play()
@@ -954,19 +1002,20 @@ function App() {
       </div>
 
       <footer className="bar">
-        <label className="btn">
+        <button className="btn" onClick={() => fileInputRef.current?.click()}>
           Open song
-          <input
-            type="file"
-            accept="audio/*"
-            hidden
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file) loadFile(file)
-              e.target.value = ''
-            }}
-          />
-        </label>
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="audio/*"
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) loadFile(file)
+            e.target.value = ''
+          }}
+        />
         <button
           className="btn"
           onClick={startTabCapture}
@@ -1008,7 +1057,12 @@ function App() {
               Connect Spotify
             </button>
           ))}
-        <span className="track">{status}</span>
+        {/* Both live regions stay mounted so screen readers notice when their text changes. */}
+        <span className="track" title={alert ?? status + progressNote}>
+          <span role="alert">{alert}</span>
+          <span role="status">{alert ? null : status}</span>
+          {!alert && progressNote && <span aria-hidden="true">{progressNote}</span>}
+        </span>
         <audio ref={audioElRef} onEnded={onEnded} controls hidden={!trackName || live} />
         <button className="btn" onClick={copyFrame}>
           {copied ? 'Copied!' : 'Copy frame'}

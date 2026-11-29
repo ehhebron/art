@@ -4,6 +4,8 @@
  * Tokens are kept in this browser's localStorage.
  */
 
+import type { Playback } from './playback'
+
 const CLIENT_ID = import.meta.env.VITE_SPOTIFY_CLIENT_ID ?? ''
 /** Must match the Redirect URI registered on the Spotify app exactly. */
 const REDIRECT_URI = 'http://127.0.0.1:5173/callback'
@@ -14,7 +16,7 @@ const STATE_KEY = 'spotify-state'
 
 type Token = { access: string; refresh: string; expiresAt: number }
 
-export type NowPlaying = {
+export type NowPlaying = Playback & {
   id: string
   title: string
   /** all artists, comma-separated */
@@ -22,12 +24,6 @@ export type NowPlaying = {
   /** first-listed artist, for lyric lookups */
   mainArtist: string
   album: string
-  durationMs: number
-  /** playback position when this was fetched */
-  progressMs: number
-  playing: boolean
-  /** performance.now() when fetched, to extrapolate the position between polls */
-  fetchedAt: number
 }
 
 export const spotifyConfigured = () => CLIENT_ID !== ''
@@ -179,9 +175,4 @@ export async function nowPlaying(): Promise<NowPlaying | null> {
     playing: data.is_playing,
     fetchedAt,
   }
-}
-
-/** Where playback is now, extrapolated from the last poll. */
-export function positionMs(np: NowPlaying, now = performance.now()) {
-  return np.playing ? Math.min(np.durationMs, np.progressMs + (now - np.fetchedAt)) : np.progressMs
 }
